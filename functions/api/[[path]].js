@@ -74,7 +74,7 @@ export async function onRequest(context) {
   }
 
   const incomingUrl = new URL(request.url);
-  const targetUrl = new URL(`/${safeSegments.join("/")}${incomingUrl.search}`, parsedBase);
+  const targetUrl = new URL(`/api/${safeSegments.join("/")}${incomingUrl.search}`, parsedBase);
 
   // Double-check origin never escaped the configured Railway host
   if (targetUrl.origin !== parsedBase.origin) {
