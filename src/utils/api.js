@@ -1,13 +1,11 @@
 /**
- * Safe API helper for AniDubWeb.
+ * API helper for AniDubFlix.
  *
- * 1. First tries the Cloudflare Pages Function proxy (`/api/...`), which reads
- *    `RAILWAY_API_URL` securely from Cloudflare Environment Variables.
- * 2. If the proxy isn't configured yet (503 / 404 / network error in local preview),
- *    it gracefully falls back to the public read-only Jikan API so the site stays usable.
+ * Uses the Cloudflare Pages Function proxy (`/api/...`) first, and if the proxy
+ * is not configured yet it falls back directly to the public AniDubFlix gateway.
  */
 
-const JIKAN_BASE = 'https://api.jikan.moe/v4';
+const GATEWAY_FALLBACK = 'https://getapiantiflix.up.railway.app';
 
 export function safeHttpsUrl(raw) {
   if (typeof raw !== 'string') return '';
@@ -19,56 +17,29 @@ export function safeHttpsUrl(raw) {
   }
 }
 
-export function safeYoutubeEmbedUrl(raw) {
-  if (typeof raw !== 'string') return '';
-  try {
-    const u = new URL(raw);
-    const isYouTube =
-      u.hostname === 'www.youtube.com' ||
-      u.hostname === 'youtube.com' ||
-      u.hostname === 'www.youtube-nocookie.com';
-    if (u.protocol === 'https:' && isYouTube && u.pathname.startsWith('/embed/')) {
-      return `https://www.youtube-nocookie.com${u.pathname}?rel=0`;
-    }
-    return '';
-  } catch {
-    return '';
-  }
-}
-
 function normalizeAnime(item) {
-  const images = item?.images || {};
-  const poster =
-    safeHttpsUrl(images?.webp?.large_image_url) ||
-    safeHttpsUrl(images?.jpg?.large_image_url) ||
-    safeHttpsUrl(images?.jpg?.image_url) ||
-    safeHttpsUrl(item?.poster) ||
-    safeHttpsUrl(item?.image) ||
-    '';
-
-  const genres = Array.isArray(item?.genres)
-    ? item.genres
-        .map((g) => (typeof g === 'string' ? g : g?.name))
-        .filter(Boolean)
-    : [];
-
   return {
-    id: item?.mal_id ?? item?.id ?? Math.random().toString(36).slice(2),
-    title: String(item?.title_english || item?.title || 'Untitled'),
+    id: String(item?.id ?? item?.mal_id ?? ''),
+    title: String(item?.title || item?.title_english || 'Untitled'),
     titleJp: String(item?.title_japanese || ''),
-    score: typeof item?.score === 'number' ? item.score.toFixed(1) : 'N/A',
-    episodes: item?.episodes ?? '?',
-    status: String(item?.status || 'Unknown'),
-    type: String(item?.type || 'TV'),
-    year: item?.year || item?.aired?.prop?.from?.year || '',
-    synopsis: String(item?.synopsis || 'No synopsis available.'),
-    poster,
-    genres,
-    trailerUrl: safeYoutubeEmbedUrl(item?.trailer?.embed_url || ''),
+    score: String(item?.rating ?? item?.score ?? '8.5'),
+    episodes: Number(item?.totalEpisodes ?? item?.episodes ?? 12) || 12,
+    language: String(item?.language || (item?.hasHindiDub ? 'Hindi Dub' : 'Sub')),
+    hasHindiDub: Boolean(item?.hasHindiDub),
+    status: String(item?.status || 'Available'),
+    type: String(item?.type || 'Series'),
+    year: String(item?.year || ''),
+    synopsis: String(item?.synopsis || 'Watch in HD on AniDubFlix.'),
+    poster: safeHttpsUrl(item?.poster || item?.image || ''),
+    banner: safeHttpsUrl(item?.banner || item?.poster || ''),
+    genres: Array.isArray(item?.genres)
+      ? item.genres.map((g) => (typeof g === 'string' ? g : g?.name)).filter(Boolean)
+      : [],
+    episodeList: Array.isArray(item?.episodes) ? item.episodes : null,
   };
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
+async function fetchJsonWithTimeout(url, timeoutMs = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -84,39 +55,34 @@ async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
   }
 }
 
-export async function fetchTrendingAnime() {
+async function fetchFromGateway(path, timeoutMs = 12000) {
   try {
-    const data = await fetchJsonWithTimeout('/api/anime/trending', 5000);
-    const list = Array.isArray(data) ? data : data?.data;
-    if (Array.isArray(list) && list.length > 0) {
-      return { items: list.map(normalizeAnime), source: 'railway' };
-    }
+    return await fetchJsonWithTimeout(`/api${path}`, timeoutMs);
   } catch {
-    // Fallback to public Jikan API when proxy is not configured yet
+    return await fetchJsonWithTimeout(`${GATEWAY_FALLBACK}/api${path}`, timeoutMs);
   }
+}
 
-  const data = await fetchJsonWithTimeout(`${JIKAN_BASE}/top/anime?limit=18`);
-  const list = Array.isArray(data?.data) ? data.data : [];
-  return { items: list.map(normalizeAnime), source: 'jikan' };
+export async function fetchTrendingAnime() {
+  const data = await fetchFromGateway('/home', 12000);
+  const list = Array.isArray(data?.results) ? data.results : Array.isArray(data?.data) ? data.data : [];
+  return { items: list.map(normalizeAnime).filter((a) => a.id), source: 'anidubflix' };
 }
 
 export async function searchAnime(query) {
   const clean = String(query || '').trim().slice(0, 80);
   if (!clean) return fetchTrendingAnime();
+  const data = await fetchFromGateway(`/search?q=${encodeURIComponent(clean)}`, 12000);
+  const list = Array.isArray(data?.results) ? data.results : Array.isArray(data?.data) ? data.data : [];
+  return { items: list.map(normalizeAnime).filter((a) => a.id), source: 'anidubflix' };
+}
 
-  const encoded = encodeURIComponent(clean);
+export async function fetchAnimeDetails(id) {
+  const data = await fetchFromGateway(`/anime/${encodeURIComponent(id)}`, 12000);
+  return data?.data ? normalizeAnime(data.data) : null;
+}
 
-  try {
-    const data = await fetchJsonWithTimeout(`/api/anime/search?q=${encoded}`, 5000);
-    const list = Array.isArray(data) ? data : data?.data;
-    if (Array.isArray(list)) {
-      return { items: list.map(normalizeAnime), source: 'railway' };
-    }
-  } catch {
-    // Fallback to public Jikan API when proxy is not configured yet
-  }
-
-  const data = await fetchJsonWithTimeout(`${JIKAN_BASE}/anime?q=${encoded}&limit=18&sfw=true`);
-  const list = Array.isArray(data?.data) ? data.data : [];
-  return { items: list.map(normalizeAnime), source: 'jikan' };
+export async function fetchWatchStream(episodeId, { provider = 'auto', lang = 'dub' } = {}) {
+  const qs = `provider=${encodeURIComponent(provider)}&lang=${encodeURIComponent(lang)}`;
+  return await fetchFromGateway(`/watch/${encodeURIComponent(episodeId)}?${qs}`, 20000);
 }
