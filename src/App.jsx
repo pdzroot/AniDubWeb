@@ -5,10 +5,19 @@ import AnimeModal from './components/AnimeModal.jsx';
 import { fetchTrendingAnime, searchAnime } from './utils/api.js';
 
 const WATCHLIST_KEY = 'anidubflix_watchlist_v1';
+const HISTORY_KEY = 'anidubflix_history_v1';
 
-function loadWatchlist() {
+const LANGUAGES = [
+  { name: 'Hindi', native: 'हिन्दी' },
+  { name: 'Tamil', native: 'தமிழ்' },
+  { name: 'Telugu', native: 'తెలుగు' },
+  { name: 'English', native: 'English' },
+  { name: 'Japanese', native: '日本語' },
+];
+
+function loadList(key) {
   try {
-    const raw = localStorage.getItem(WATCHLIST_KEY);
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -16,23 +25,64 @@ function loadWatchlist() {
   }
 }
 
+function NavIcon({ type }) {
+  if (type === 'home') {
+    return (
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
+      </svg>
+    );
+  }
+  if (type === 'search') {
+    return (
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+    );
+  }
+  if (type === 'series') {
+    return (
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="5" width="18" height="12" rx="2" />
+        <path d="M8 21h8M12 17v4" />
+      </svg>
+    );
+  }
+  if (type === 'movies') {
+    return (
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M7 4v16M17 4v16M3 12h18" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4-7 4z" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [animeList, setAnimeList] = useState([]);
-  const [watchlist, setWatchlist] = useState(loadWatchlist);
+  const [watchlist, setWatchlist] = useState(() => loadList(WATCHLIST_KEY));
+  const [history, setHistory] = useState(() => loadList(HISTORY_KEY));
   const [query, setQuery] = useState('');
   const [activeTab, setActiveTab] = useState('home');
+  const [selectedLang, setSelectedLang] = useState('Hindi');
   const [heading, setHeading] = useState('Trending Anime');
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    try {
-      localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist));
-    } catch {
-      // Ignore storage quota errors
-    }
+    try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist)); } catch {}
   }, [watchlist]);
+
+  useEffect(() => {
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 12))); } catch {}
+  }, [history]);
 
   useEffect(() => {
     loadTrending();
@@ -72,6 +122,11 @@ export default function App() {
     }
   }
 
+  function handleSelectAnime(anime) {
+    setSelected(anime);
+    setHistory((prev) => [anime, ...prev.filter((i) => i.id !== anime.id)].slice(0, 12));
+  }
+
   function handleToggleSave(anime) {
     setWatchlist((prev) => {
       const exists = prev.some((item) => item.id === anime.id);
@@ -84,8 +139,21 @@ export default function App() {
     return watchlist.some((item) => item.id === id);
   }
 
-  const displayedList = activeTab === 'watchlist' ? watchlist : animeList;
-  const heroAnime = animeList[0];
+  const seriesList = animeList.filter((a) => String(a.type).toLowerCase() !== 'movie');
+  const moviesList = animeList.filter((a) => String(a.type).toLowerCase() === 'movie');
+
+  let displayedList = animeList;
+  let sectionTitle = heading;
+  if (activeTab === 'series') {
+    displayedList = seriesList.length ? seriesList : animeList;
+    sectionTitle = 'Series';
+  } else if (activeTab === 'movies') {
+    displayedList = moviesList.length ? moviesList : animeList;
+    sectionTitle = 'Movies';
+  } else if (activeTab === 'watchlist') {
+    displayedList = watchlist;
+    sectionTitle = 'My List';
+  }
 
   return (
     <div className="app">
@@ -116,7 +184,7 @@ export default function App() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search Hindi Dub or Sub anime..."
+              placeholder="Search anime..."
               maxLength={80}
               aria-label="Search anime"
             />
@@ -124,49 +192,64 @@ export default function App() {
           </form>
         )}
 
-        {activeTab === 'home' && heroAnime && !loading && (
-          <section className="hero">
-            <div className="hero-content">
-              <span className="hero-kicker">Featured · {heroAnime.language}</span>
-              <h1>{heroAnime.title}</h1>
-              <p>
-                {heroAnime.synopsis.slice(0, 220)}
-                {heroAnime.synopsis.length > 220 ? '…' : ''}
-              </p>
-              <div className="hero-actions">
-                <button type="button" className="btn-primary" onClick={() => setSelected(heroAnime)}>
-                  ▶ Watch Now
-                </button>
-                <button
-                  type="button"
-                  className={isSaved(heroAnime.id) ? 'btn-saved' : 'btn-ghost'}
-                  onClick={() => handleToggleSave(heroAnime)}
-                >
-                  {isSaved(heroAnime.id) ? 'In List' : '+ My List'}
-                </button>
+        {activeTab === 'home' && (
+          <>
+            <section className="lang-hub">
+              <div className="lang-hub-head">
+                <span>Selected language:</span>
+                <span className="lang-hub-pill">{selectedLang}</span>
               </div>
-            </div>
-            {heroAnime.poster && (
-              <div className="hero-poster">
-                <img src={heroAnime.poster} alt={heroAnime.title} />
+              <div className="lang-hub-grid">
+                {LANGUAGES.map((l) => (
+                  <button
+                    key={l.name}
+                    type="button"
+                    className={selectedLang === l.name ? 'lang-hub-btn active' : 'lang-hub-btn'}
+                    onClick={() => setSelectedLang(l.name)}
+                  >
+                    <strong>{l.name}</strong>
+                    <span>{l.native}</span>
+                  </button>
+                ))}
               </div>
+            </section>
+
+            {history.length > 0 && (
+              <section className="section">
+                <div className="section-header">
+                  <h2 className="accent-heading">Watch History</h2>
+                  <button type="button" className="clear-btn" onClick={() => setHistory([])}>
+                    Clear
+                  </button>
+                </div>
+                <div className="history-row">
+                  {history.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="history-card"
+                      onClick={() => handleSelectAnime(item)}
+                    >
+                      {item.poster && <img src={item.poster} alt={item.title} loading="lazy" />}
+                      <span>{item.title}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
             )}
-          </section>
+          </>
         )}
 
         <section className="section">
           <div className="section-header">
-            <h2>{activeTab === 'watchlist' ? 'My List' : heading}</h2>
-            {activeTab !== 'watchlist' && !loading && (
-              <span className="source-pill">AniDubFlix HD</span>
-            )}
+            <h2 className="accent-heading">{sectionTitle}</h2>
           </div>
 
           {error && <div className="status-box error">{error}</div>}
 
           {loading && activeTab !== 'watchlist' ? (
             <div className="grid">
-              {Array.from({ length: 8 }).map((_, i) => (
+              {Array.from({ length: 9 }).map((_, i) => (
                 <div key={i} className="skeleton-card" />
               ))}
             </div>
@@ -183,7 +266,7 @@ export default function App() {
                   key={anime.id}
                   anime={anime}
                   isSaved={isSaved(anime.id)}
-                  onSelect={setSelected}
+                  onSelect={handleSelectAnime}
                   onToggleSave={handleToggleSave}
                 />
               ))}
@@ -197,33 +280,26 @@ export default function App() {
       </footer>
 
       <nav className="bottom-taskbar" aria-label="Bottom navigation">
-        <button
-          type="button"
-          className={activeTab === 'home' ? 'task-btn active' : 'task-btn'}
-          onClick={() => {
-            setActiveTab('home');
-            if (heading !== 'Trending Anime') loadTrending();
-          }}
-        >
-          <span className="task-icon">🏠</span>
-          <span>Home</span>
-        </button>
-        <button
-          type="button"
-          className={activeTab === 'search' ? 'task-btn active' : 'task-btn'}
-          onClick={() => setActiveTab('search')}
-        >
-          <span className="task-icon">🔍</span>
-          <span>Search</span>
-        </button>
-        <button
-          type="button"
-          className={activeTab === 'watchlist' ? 'task-btn active' : 'task-btn'}
-          onClick={() => setActiveTab('watchlist')}
-        >
-          <span className="task-icon">📋</span>
-          <span>List{watchlist.length > 0 ? ` (${watchlist.length})` : ''}</span>
-        </button>
+        {[
+          { id: 'home', label: 'HOME' },
+          { id: 'search', label: 'SEARCH' },
+          { id: 'series', label: 'SERIES' },
+          { id: 'movies', label: 'MOVIES' },
+          { id: 'watchlist', label: 'LIST' },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className={activeTab === tab.id ? 'task-btn active' : 'task-btn'}
+            onClick={() => {
+              setActiveTab(tab.id);
+              if (tab.id === 'home' && heading !== 'Trending Anime') loadTrending();
+            }}
+          >
+            <NavIcon type={tab.id} />
+            <span>{tab.label}</span>
+          </button>
+        ))}
       </nav>
 
       <AnimeModal
